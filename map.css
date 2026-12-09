@@ -2,7 +2,8 @@
 .amap { position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; background: #e8e4dc; border-radius: 10px; }
 .amap-tiles, .amap-overlay, .amap-layer { position: absolute; inset: 0; }
 .amap-overlay, .amap-layer { pointer-events: none; }
-.amap-tile { position: absolute; display: block; pointer-events: none; max-width: none; }
+.amap-tile { position: absolute; left: 0; top: 0; display: block; pointer-events: none; max-width: none; opacity: 0; transition: opacity .18s ease-out; will-change: transform; backface-visibility: hidden; }
+.amap-tile.loaded { opacity: 1; }
 .amap-tile.missing { visibility: hidden; }
 .amap-pin { position: absolute; display: flex; align-items: center; gap: 6px; padding: 4px 9px 4px 4px; border-radius: 999px; border: 2px solid #fff;
   background: rgba(13, 15, 23, .9); color: #f2f3f7; font: 600 12.5px system-ui, -apple-system, "Segoe UI", sans-serif; white-space: nowrap; cursor: pointer;
@@ -26,4 +27,4 @@
 .amap-zoom button { width: 42px; height: 42px; border-radius: 10px; border: 1px solid rgba(0, 0, 0, .25); background: rgba(255, 255, 255, .95); color: #222; font-size: 22px; font-weight: 600; cursor: pointer; }
 .amap-attr { position: absolute; right: 0; bottom: 0; background: rgba(255, 255, 255, .8); color: #333; font: 10.5px system-ui, sans-serif; padding: 2px 6px; border-top-left-radius: 6px; z-index: 4; pointer-events: none; }
 @keyframes amap-pulse { 50% { box-shadow: 0 0 0 7px rgba(255, 93, 108, .25); } }
-@media (prefers-reduced-motion: reduce) { .amap-pin.down .dot, .amap-pin.down .sq { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .amap-tile { transition: none; } .amap-pin.down .dot, .amap-pin.down .sq { animation: none; } }

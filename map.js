@@ -19,17 +19,20 @@
     this.minZ = 12; this.maxZ = 19;
     this.pos = null; this.selected = null; this.show = { nodes: true, zones: true, landmarks: true };
     this.c.classList.add("amap");
-    this.c.innerHTML = `<div class="amap-tiles"></div><div class="amap-overlay"><div class="amap-acc" hidden></div><div class="amap-me" hidden></div></div><div class="amap-layer"></div>
+    this.c.innerHTML = `<div class="amap-tiles amap-back"></div><div class="amap-tiles amap-front"></div><div class="amap-overlay"><div class="amap-acc" hidden></div><div class="amap-me" hidden></div></div><div class="amap-layer"></div>
       <div class="amap-zoom"><button type="button" data-z="1" aria-label="Zoom in">+</button><button type="button" data-z="-1" aria-label="Zoom out">−</button></div>
       <div class="amap-attr"></div>`;
-    this.tiles = this.c.querySelector(".amap-tiles");
+    this.back = this.c.querySelector(".amap-back");
+    this.tiles = this.c.querySelector(".amap-front");
+    this.backEls = new Map();
+    this._raf = 0; this._anim = 0; this._pinSig = "";
     this.layer = this.c.querySelector(".amap-layer");
     this.me = this.c.querySelector(".amap-me");
     this.acc = this.c.querySelector(".amap-acc");
     this.tileEls = new Map();
     this.c.querySelectorAll(".amap-zoom button").forEach((b) => b.addEventListener("click", (e) => {
       e.stopPropagation();
-      this._zoomAt(+b.dataset.z, this.c.clientWidth / 2, this.c.clientHeight / 2);
+      this.animateZoom(+b.dataset.z, this.c.clientWidth / 2, this.c.clientHeight / 2);
     }));
     this._gestures();
     new ResizeObserver(() => this._render()).observe(this.c);
@@ -39,6 +42,7 @@
   AstraMap.prototype.update = function (data) {
     const first = !this.data;
     this.data = data;
+    this._dataRev = (this._dataRev || 0) + 1;
     this.maxZ = data.max_zoom || 19;
     this.c.querySelector(".amap-attr").textContent = data.attribution || "";
     if (first) this.fitAll();
@@ -82,7 +86,7 @@
     return true;
   };
 
-  AstraMap.prototype.select = function (key) { this.selected = key; this._renderPins(); };
+  AstraMap.prototype.select = function (key) { this.selected = key; this._pinSig = ""; this._renderPins(); };
 
   AstraMap.prototype.latLonAt = function (clientX, clientY) {
     const r = this.c.getBoundingClientRect();
@@ -96,19 +100,67 @@
     return { x: worldX(lon, this.z) - worldX(this.lon, this.z) + this.c.clientWidth / 2, y: worldY(lat, this.z) - worldY(this.lat, this.z) + this.c.clientHeight / 2 };
   };
 
-  AstraMap.prototype._render = function () {
+  // Coalesce many gesture events into one render per animation frame.
+  AstraMap.prototype.schedule = function () {
+    if (this._raf) return;
+    this._raf = requestAnimationFrame(() => { this._raf = 0; this._render(true); });
+  };
+
+  AstraMap.prototype.stopMotion = function () { if (this._anim) { cancelAnimationFrame(this._anim); this._anim = 0; } };
+
+  // Eased zoom for buttons and double-tap, keeping the point (sx, sy) fixed.
+  AstraMap.prototype.animateZoom = function (dz, sx, sy, ms) {
+    this.stopMotion();
+    const z0 = this.z, z1 = Math.max(this.minZ, Math.min(this.maxZ, z0 + dz)), t0 = performance.now(), dur = ms || 250;
+    if (z1 === z0) return;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      this._zoomAt(z0 + (z1 - z0) * e - this.z, sx, sy, true);
+      this._render(true);
+      this._anim = k < 1 ? requestAnimationFrame(step) : 0;
+      if (k >= 1) this._render();
+    };
+    this._anim = requestAnimationFrame(step);
+  };
+
+  // Glide after a flick, slowing down smoothly.
+  AstraMap.prototype.glide = function (vx, vy) {
+    this.stopMotion();
+    let last = performance.now();
+    const step = (t) => {
+      const dt = Math.min(40, t - last); last = t;
+      const f = Math.pow(0.992, dt);
+      vx *= f; vy *= f;
+      if (Math.hypot(vx, vy) < 0.02) { this._anim = 0; this._render(); return; }
+      this.lon = lonOf(worldX(this.lon, this.z) - vx * dt, this.z);
+      this.lat = latOf(worldY(this.lat, this.z) - vy * dt, this.z);
+      this._render(true);
+      this._anim = requestAnimationFrame(step);
+    };
+    this._anim = requestAnimationFrame(step);
+  };
+
+  AstraMap.prototype._render = function (moving) {
     // LCN copy of the FVR2 map (AIS dashboard/static/map.js): tile URL comes from opts.tileUrl.
     // Keep the centre over the site area (tiles exist only there), so the map can never be lost off-screen.
     const bb = this.data && this.data.bbox;
     if (bb) { this.lat = Math.min(bb[2], Math.max(bb[0], this.lat)); this.lon = Math.min(bb[3], Math.max(bb[1], this.lon)); }
     this._renderTiles();
-    this._renderPins();
+    this._renderPins(moving);
   };
 
   AstraMap.prototype._renderTiles = function () {
-    const W = this.c.clientWidth, H = this.c.clientHeight;
+    const W = this.c.clientWidth;
     if (!W) return;
-    const tz = Math.max(this.minZ, Math.min(this.opts.tileMaxZ || this.maxZ, Math.round(this.z)));
+    const top = Math.min(this.opts.tileMaxZ || this.maxZ, this.maxZ);
+    const tz = Math.max(this.minZ, Math.min(top, Math.round(this.z)));
+    this._tileLevel(this.tiles, this.tileEls, tz);
+    if (tz - 1 >= this.minZ) this._tileLevel(this.back, this.backEls, tz - 1);
+    else { for (const img of this.backEls.values()) img.remove(); this.backEls.clear(); }
+  };
+
+  AstraMap.prototype._tileLevel = function (box, els, tz) {
+    const W = this.c.clientWidth, H = this.c.clientHeight;
     const k = 2 ** (this.z - tz), size = TILE * k;
     const cx = worldX(this.lon, tz) * k, cy = worldY(this.lat, tz) * k;
     const x0 = Math.floor((cx - W / 2) / size), x1 = Math.floor((cx + W / 2) / size);
@@ -118,23 +170,38 @@
       if (y < 0 || y >= n) continue;
       const xx = ((x % n) + n) % n, key = `${tz}/${xx}/${y}`;
       keep.add(key);
-      let img = this.tileEls.get(key);
+      let img = els.get(key);
       if (!img) {
         img = document.createElement("img");
-        img.className = "amap-tile"; img.alt = ""; img.draggable = false;
+        img.className = "amap-tile"; img.alt = ""; img.draggable = false; img.decoding = "async";
+        img.onload = () => img.classList.add("loaded");
         img.onerror = () => img.classList.add("missing");
         img.src = (this.opts.tileUrl || "/tiles/{z}/{x}/{y}.png").replace("{z}", tz).replace("{x}", xx).replace("{y}", y);
-        this.tiles.appendChild(img);
-        this.tileEls.set(key, img);
+        box.appendChild(img);
+        els.set(key, img);
       }
-      Object.assign(img.style, { left: `${x * size - cx + W / 2}px`, top: `${y * size - cy + H / 2}px`, width: `${size + 0.5}px`, height: `${size + 0.5}px` });
+      // transform instead of left/top: composited by the GPU, no layout per frame.
+      img.style.transform = `translate3d(${x * size - cx + W / 2}px, ${y * size - cy + H / 2}px, 0)`;
+      img.style.width = img.style.height = `${size + 0.5}px`;
     }
-    for (const [key, img] of this.tileEls) if (!keep.has(key)) { img.remove(); this.tileEls.delete(key); }
+    for (const [key, img] of els) if (!keep.has(key)) { img.remove(); els.delete(key); }
   };
 
-  AstraMap.prototype._renderPins = function () {
+  AstraMap.prototype._renderPins = function (moving) {
     if (!this.c.clientWidth) return;
     const roomy = this.z >= 17;
+    const sig = `${roomy}|${this.selected}|${this._dataRev || 0}|${this.show.nodes}${this.show.zones}${this.show.landmarks}`;
+    if (sig === this._pinSig && this.layer.children.length === (this._pinPts || []).length) {
+      const kids = this.layer.children;
+      for (let i = 0; i < kids.length; i++) {
+        const p = this._screen(this._pinPts[i].lat, this._pinPts[i].lon);
+        kids[i].style.left = p.x + "px"; kids[i].style.top = p.y + "px";
+      }
+      this._renderMe();
+      return;
+    }
+    this._pinSig = sig;
+    this._pinPts = this.items().filter((i) => i.pin).map((i) => i.pin);
     // Only pinned items are drawn; unpinned ones are listed by the page (set-up list / sidebar).
     this.layer.innerHTML = this.items().filter((i) => i.pin).map((i) => {
       const p = this._screen(i.pin.lat, i.pin.lon), unplaced = false;
@@ -155,6 +222,10 @@
       return `<button type="button" class="amap-pin ${i.kind} ${escMap(i.state)} ${unplaced ? "unplaced" : ""} ${sel ? "sel" : ""}" data-kind="${i.kind}" data-key="${escMap(i.key)}"
         style="left:${p.x}px;top:${p.y}px">${marker}<span class="lbl">${unplaced ? "not pinned · " : ""}${label}</span></button>`;
     }).join("");
+    this._renderMe();
+  };
+
+  AstraMap.prototype._renderMe = function () {
     const me = this.pos && this._screen(this.pos.lat, this.pos.lon);
     this.me.hidden = this.acc.hidden = !me;
     if (me) {
@@ -165,7 +236,7 @@
     }
   };
 
-  AstraMap.prototype._zoomAt = function (dz, sx, sy) {
+  AstraMap.prototype._zoomAt = function (dz, sx, sy, noRender) {
     const nz = Math.max(this.minZ, Math.min(this.maxZ, this.z + dz));
     if (nz === this.z) return;
     const W = this.c.clientWidth, H = this.c.clientHeight;
@@ -175,17 +246,19 @@
     // Keep the point under the finger / cursor fixed.
     this.lon = lonOf(worldX(lon, nz) - (sx - W / 2), nz);
     this.lat = latOf(worldY(lat, nz) - (sy - H / 2), nz);
-    this._render();
+    if (!noRender) this.schedule();
   };
 
   // --- gestures ---------------------------------------------------------------
   AstraMap.prototype._gestures = function () {
     const pts = new Map();
-    let start = null, pinch = null, dragPin = null, lastTap = 0;
+    let start = null, pinch = null, dragPin = null, lastTap = 0, track = [];
     const local = (e) => { const r = this.c.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     this.c.addEventListener("pointerdown", (e) => {
       if (e.target.closest(".amap-zoom")) return;
       this.c.setPointerCapture(e.pointerId);
+      this.stopMotion();
+      track = [];
       pts.set(e.pointerId, local(e));
       const pin = e.target.closest(".amap-pin");
       if (pts.size === 1) {
@@ -213,7 +286,10 @@
         }
         this.lon = lonOf(start.wx - (p.x - start.x), this.z);
         this.lat = latOf(start.wy - (p.y - start.y), this.z);
-        this._render();
+        const now = performance.now();
+        track.push({ x: p.x, y: p.y, t: now });
+        while (track.length > 2 && now - track[0].t > 100) track.shift();
+        this.schedule();
       }
     });
     const end = (e) => {
@@ -234,15 +310,32 @@
         this.opts.onPinMoved && this.opts.onPinMoved(dragPin.dataset.kind, dragPin.dataset.key, ll.lat, ll.lon);
       } else if (wasTap) {
         if (start.pin) this.opts.onPin && this.opts.onPin(start.pin.dataset.kind, start.pin.dataset.key);
-        else if (Date.now() - lastTap < 350) this._zoomAt(1, p.x, p.y);
+        else if (Date.now() - lastTap < 350) this.animateZoom(1, p.x, p.y);
         else { const ll = this.latLonAt(e.clientX, e.clientY); this.opts.onTap && this.opts.onTap(ll.lat, ll.lon); }
         lastTap = Date.now();
       }
-      if (!pts.size) { start = null; dragPin = null; }
+      else if (!dragPin && !pts.size && track.length > 1) {
+        const a = track[0], b = track[track.length - 1], dt = b.t - a.t;
+        if (dt >= 16 && performance.now() - b.t < 60) {
+          let vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt;
+          const sp = Math.hypot(vx, vy), cap = 2.5;   // px/ms: caps a glide at about 300 px
+          if (sp > cap) { vx *= cap / sp; vy *= cap / sp; }
+          if (Math.hypot(vx, vy) > 0.25) this.glide(vx, vy);
+        }
+      }
+      if (!pts.size) { start = null; dragPin = null; track = []; }
     };
     this.c.addEventListener("pointerup", end);
     this.c.addEventListener("pointercancel", end);
-    this.c.addEventListener("wheel", (e) => { e.preventDefault(); const p = local(e); this._zoomAt(e.deltaY < 0 ? 0.5 : -0.5, p.x, p.y); }, { passive: false });
+    // Wheel and trackpad: zoom in proportion to the scroll, so a trackpad pinch (ctrlKey) or a smooth wheel feels continuous.
+    this.c.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      this.stopMotion();
+      const p = local(e);
+      const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+      const dz = Math.max(-1, Math.min(1, -px * (e.ctrlKey ? 0.012 : 0.0025)));
+      this._zoomAt(dz, p.x, p.y);
+    }, { passive: false });
   };
 
   window.AstraMap = AstraMap;
