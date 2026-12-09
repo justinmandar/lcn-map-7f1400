@@ -19,12 +19,14 @@
     this.minZ = 12; this.maxZ = 19;
     this.pos = null; this.selected = null; this.show = { nodes: true, zones: true, landmarks: true };
     this.c.classList.add("amap");
-    this.c.innerHTML = `<div class="amap-tiles amap-back"></div><div class="amap-tiles amap-front"></div><div class="amap-overlay"><div class="amap-acc" hidden></div><div class="amap-me" hidden></div></div><div class="amap-layer"></div>
+    this.c.innerHTML = `<div class="amap-tiles amap-base"></div><div class="amap-tiles amap-back"></div><div class="amap-tiles amap-front"></div><div class="amap-overlay"><div class="amap-acc" hidden></div><div class="amap-me" hidden></div></div><div class="amap-layer"></div>
       <div class="amap-zoom"><button type="button" data-z="1" aria-label="Zoom in">+</button><button type="button" data-z="-1" aria-label="Zoom out">−</button></div>
       <div class="amap-attr"></div>`;
     this.back = this.c.querySelector(".amap-back");
     this.tiles = this.c.querySelector(".amap-front");
     this.backEls = new Map();
+    this.base = this.c.querySelector(".amap-base");
+    this.baseEls = new Map();
     this._raf = 0; this._anim = 0; this._pinSig = "";
     this.layer = this.c.querySelector(".amap-layer");
     this.me = this.c.querySelector(".amap-me");
@@ -157,6 +159,9 @@
     this._tileLevel(this.tiles, this.tileEls, tz);
     if (tz - 1 >= this.minZ) this._tileLevel(this.back, this.backEls, tz - 1);
     else { for (const img of this.backEls.values()) img.remove(); this.backEls.clear(); }
+    // Coarsest level underneath everything: a gap in the sharper levels shows a blurrier map, never a blank.
+    if (tz - 2 >= this.minZ) this._tileLevel(this.base, this.baseEls, this.minZ);
+    else { for (const img of this.baseEls.values()) img.remove(); this.baseEls.clear(); }
   };
 
   AstraMap.prototype._tileLevel = function (box, els, tz) {
