@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>LCN – Node map</title>
+<link rel="stylesheet" href="map.css">
+<style>
+  :root { color-scheme: dark; --bg: #0d0f17; --panel: #161a26; --line: #262b3b; --txt: #e6e8ef; --mute: #8a90a6; --acc: #f0a37a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--txt); font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .app { display: grid; grid-template-columns: 340px 1fr; height: 100%; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; padding: 14px; }
+  h1 { font-size: 16px; margin: 0 0 2px; } h1 small { color: var(--mute); font-weight: 500; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--mute); margin: 18px 0 6px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  button.b { background: #232838; color: var(--txt); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer; }
+  button.b:hover { border-color: var(--acc); } button.b.on { border-color: var(--acc); color: var(--acc); }
+  .item { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; }
+  .item.sel { border-color: var(--acc); }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .row .k { font-weight: 700; color: var(--acc); min-width: 44px; cursor: pointer; }
+  .row .n { flex: 1; color: var(--mute); }
+  .row .b { padding: 3px 8px; font-size: 12px; }
+  .st { width: 10px; height: 10px; border-radius: 50%; background: #8a90a6; flex: none; }
+  .st.ok { background: #3ecf8e; } .st.down { background: #ff5d6c; }
+  .nopin { font-size: 11px; color: #f5c04e; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; }
+  td { padding: 2px 4px; border-top: 1px solid var(--line); vertical-align: top; } td:first-child { font-weight: 600; white-space: nowrap; }
+  td.ip { font-family: ui-monospace, Menlo, monospace; white-space: nowrap; color: #c9cddc; }
+  .hint { color: var(--mute); font-size: 12px; margin-top: 6px; line-height: 1.4; }
+  .mapwrap { position: relative; }
+  #map { position: absolute; inset: 0; border-radius: 0; }
+  #mode { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--acc); color: #111; font-weight: 700; padding: 6px 12px; border-radius: 999px; z-index: 5; display: none; }
+  #toast { position: absolute; left: 12px; bottom: 26px; background: rgba(13,15,23,.92); padding: 8px 12px; border-radius: 8px; z-index: 5; display: none; }
+  @media (max-width: 760px) { .app { grid-template-columns: 1fr; grid-template-rows: 55% 45%; } aside { order: 2; border-right: 0; border-top: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <h1>LCN – Node map <small>Ancestra Lumina</small></h1>
+    <div class="bar">
+      <button class="b on" data-show="nodes">Nodes</button>
+      <button class="b on" data-show="zones">Zones</button>
+      <button class="b on" data-show="landmarks">Repères</button>
+      <button class="b" id="fit">Tout voir</button>
+      <button class="b" id="gps">Ma position</button>
+    </div>
+    <div class="bar">
+      <button class="b" id="export">Exporter pins.json</button>
+      <button class="b" id="import">Importer</button>
+      <input type="file" id="file" accept="application/json" hidden>
+    </div>
+    <div class="hint">Placer un pin : « Placer » puis toucher la carte, « Ici » pour la position GPS, ou glisser un pin existant.
+      Les positions sont gardées dans ce navigateur. Pour les passer à un autre appareil : « Exporter » puis « Importer ». Version publique : sans adresses IP.</div>
+    <h2>Nodes (racks)</h2><div id="nodes"></div>
+    <h2>Zones</h2><div id="zones"></div>
+    <h2>Repères</h2><div id="landmarks"></div>
+    <div class="hint">Source : LCN - SYSTEM SHEET (2026-12-09), IP retirées. Fond de carte © OpenStreetMap contributors, zooms 13–17 en cache.</div>
+  </aside>
+  <div class="mapwrap"><div id="map"></div><div id="mode"></div><div id="toast"></div></div>
+</div>
+<script src="map.js"></script>
+<script src="lcn-data.js"></script>
+<script>
+"use strict";
+(function () {
+  const L = window.LCN, STORE = "lcn-node-map-pins-v1";
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  let pins = {};             // "kind:key" -> {lat, lon, acc, ts}
+  let netron = {};           // ip -> "ok" | "down"
+  let placing = null;        // "kind:key" waiting for a map tap
+  let selected = null;
+  let myPos = null;
+
+  const toast = (msg) => { const t = document.getElementById("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => (t.style.display = "none"), 3500); };
+  const save = () => localStorage.setItem(STORE, JSON.stringify(pins));
+
+  function nodeState(key) {
+    const ips = L.nodes[key].devices.filter((d) => d[3] === "netron").map((d) => d[2]);
+    const st = ips.map((ip) => netron[ip]).filter(Boolean);
+    if (!st.length) return "pending";
+    return st.includes("down") ? "down" : "ok";
+  }
+
+  function payload() {
+    const zonesOf = (k) => L.zones.filter((z) => z.node === k);
+    return {
+      bbox: L.bbox, max_zoom: 19, attribution: "© OpenStreetMap contributors",
+      nodes: Object.keys(L.nodes).map((k) => ({ key: k, zones: zonesOf(k).map((z) => z.code), zone_names: zonesOf(k).map((z) => `${z.code} ${z.name}`),
+        state: nodeState(k), pin: pins[`node:${k}`] || null,
+        down: L.nodes[k].devices.filter((d) => d[3] === "netron" && netron[d[2]] === "down").length })),
+      zones: L.zones.map((z) => ({ code: z.code, name: z.name, technical: z.code, node: z.node, state: nodeState(z.node), pin: pins[`zone:${z.code}`] || null, devices: [] })),
+      landmarks: L.landmarks.map((l) => ({ ...l, pin: pins[`landmark:${l.key}`] || null })),
+    };
+  }
+
+  const map = new AstraMap(document.getElementById("map"), {
+    tileUrl: "tiles/{z}/{x}/{y}.png", tileMaxZ: 17,
+    canDrag: () => true,
+    onPinMoved: (kind, key, lat, lon) => { pins[`${kind}:${key}`] = { lat, lon, acc: null, ts: Date.now() }; save(); refresh(); },
+    onPin: (kind, key) => { selected = `${kind}:${key}`; map.select(selected); renderList(); document.querySelector(`[data-item="${CSS.escape(selected)}"]`)?.scrollIntoView({ block: "nearest" }); },
+    onTap: (lat, lon) => {
+      if (!placing) return;
+      pins[placing] = { lat, lon, acc: null, ts: Date.now() }; save();
+      toast(`${placing.split(":")[1]} placé`); placing = null; setMode(); refresh();
+    },
+  });
+  map.minZ = 13;
+  // Unplaced map: start on the cemetery instead of fitting nothing.
+  map.lat = L.center.lat; map.lon = L.center.lon; map.z = 16;
+
+  function setMode() { const m = document.getElementById("mode"); m.style.display = placing ? "block" : "none"; if (placing) m.textContent = `Toucher la carte pour placer ${placing.split(":")[1]} (Échap pour annuler)`; }
+
+  function gpsFix() {
+    return new Promise((res, rej) => {
+      if (!navigator.geolocation) return rej(new Error("pas de GPS"));
+      navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }), rej, { enableHighAccuracy: true, timeout: 15000 });
+    });
+  }
+
+  function itemHtml(kind, key, title, sub, body, state) {
+    const id = `${kind}:${key}`, p = pins[id];
+    return `<div class="item ${selected === id ? "sel" : ""}" data-item="${esc(id)}">
+      <div class="row">${kind !== "landmark" ? `<span class="st ${esc(state)}"></span>` : ""}<span class="k" data-go="${esc(id)}">${esc(title)}</span><span class="n">${esc(sub)}</span>
+        <button class="b" data-place="${esc(id)}">Placer</button><button class="b" data-here="${esc(id)}">Ici</button>${p ? `<button class="b" data-clear="${esc(id)}" title="Retirer le pin">✕</button>` : ""}</div>
+      ${p ? "" : `<div class="nopin">pas encore placé</div>`}${body || ""}</div>`;
+  }
+
+  function renderList() {
+    document.getElementById("nodes").innerHTML = Object.entries(L.nodes).map(([k, n]) => {
+      const zs = L.zones.filter((z) => z.node === k).map((z) => z.code).join(" + ");
+      const rows = n.devices.map((d) => `<tr><td>${esc(d[0])}</td><td>${esc(d[1])}</td></tr>`).join("");
+      const open = selected === `node:${k}`;
+      return itemHtml("node", k, k, `${n.location}${zs ? " · " + zs : ""}`, `<details ${open ? "open" : ""}><summary class="hint">${n.devices.length} lignes d'équipement</summary><table>${rows}</table></details>`, nodeState(k));
+    }).join("");
+    document.getElementById("zones").innerHTML = L.zones.map((z) => itemHtml("zone", z.code, z.code, `${z.name} · node ${z.node}`, "", nodeState(z.node))).join("");
+    document.getElementById("landmarks").innerHTML = L.landmarks.map((l) => itemHtml("landmark", l.key, l.icon, l.label, "", "")).join("");
+  }
+
+  function refresh() { map.update(payload()); renderList(); }
+
+  document.querySelector("aside").addEventListener("click", async (e) => {
+    const t = e.target.closest("[data-place],[data-here],[data-clear],[data-go],[data-show]");
+    if (!t) return;
+    if (t.dataset.show) { map.show[t.dataset.show] = !map.show[t.dataset.show]; t.classList.toggle("on"); map._render(); return; }
+    if (t.dataset.place) { placing = t.dataset.place; setMode(); return; }
+    if (t.dataset.clear) { delete pins[t.dataset.clear]; save(); refresh(); return; }
+    if (t.dataset.go) {
+      selected = t.dataset.go; const p = pins[selected];
+      if (p) { map.lat = p.lat; map.lon = p.lon; map.z = Math.max(map.z, 17); }
+      map.select(selected); map._render(); renderList(); return;
+    }
+    if (t.dataset.here) {
+      try { const f = await gpsFix(); pins[t.dataset.here] = { ...f, ts: Date.now() }; save(); refresh(); toast(`Placé à ±${Math.round(f.acc)} m`); }
+      catch (err) { toast(`GPS indisponible : ${err.message || err}`); }
+    }
+  });
+
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && placing) { placing = null; setMode(); } });
+  document.getElementById("fit").onclick = () => map.fitAll();
+  document.getElementById("gps").onclick = async () => {
+    try { myPos = await gpsFix(); map.setPosition(myPos); map.centerOnMe(); } catch (err) { toast(`GPS indisponible : ${err.message || err}`); }
+  };
+
+  document.getElementById("export").onclick = () => {
+    const blob = new Blob([JSON.stringify({ site: "LCN", exported: new Date().toISOString(), pins }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "pins.json"; a.click(); URL.revokeObjectURL(a.href);
+  };
+  document.getElementById("import").onclick = () => document.getElementById("file").click();
+  document.getElementById("file").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const j = JSON.parse(await f.text()); pins = { ...pins, ...(j.pins || j) }; save(); refresh(); map.fitAll(); toast("Pins importés"); }
+    catch { toast("Fichier invalide"); }
+  };
+
+  // Load order: pins.json next to the page (shared baseline), then this browser's own edits on top.
+  (async () => {
+    try { const r = await fetch("pins.json", { cache: "no-store" }); if (r.ok) { const j = await r.json(); pins = { ...(j.pins || j) }; } } catch { /* file:// or no pins.json */ }
+    try { pins = { ...pins, ...JSON.parse(localStorage.getItem(STORE) || "{}") }; } catch { /* ignore */ }
+    refresh();
+    if (Object.keys(pins).length) map.fitAll();
+  })();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+/* Shared street-map styles (phone page and OPC dashboard). */
+.amap { position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; background: #e8e4dc; border-radius: 10px; }
+.amap-tiles, .amap-overlay, .amap-layer { position: absolute; inset: 0; }
+.amap-overlay, .amap-layer { pointer-events: none; }
+.amap-tile { position: absolute; display: block; pointer-events: none; max-width: none; }
+.amap-tile.missing { visibility: hidden; }
+.amap-pin { position: absolute; display: flex; align-items: center; gap: 6px; padding: 4px 9px 4px 4px; border-radius: 999px; border: 2px solid #fff;
+  background: rgba(13, 15, 23, .9); color: #f2f3f7; font: 600 12.5px system-ui, -apple-system, "Segoe UI", sans-serif; white-space: nowrap; cursor: pointer;
+  transform: translate(-15px, -50%); box-shadow: 0 2px 8px rgba(0, 0, 0, .45); min-height: 32px; pointer-events: auto; }
+.amap-pin .dot { width: 16px; height: 16px; border-radius: 50%; background: #8a90a6; flex: none; border: 2px solid #fff; }
+.amap-pin .sq { min-width: 22px; height: 22px; border-radius: 6px; background: #8a90a6; color: #0d0f17; font-weight: 800; display: grid; place-items: center; flex: none; border: 2px solid #fff; font-size: 12.5px; }
+.amap-pin.ok .dot, .amap-pin.ok .sq { background: #3ecf8e; } .amap-pin.warn .dot, .amap-pin.warn .sq { background: #f5c04e; }
+.amap-pin.down .dot, .amap-pin.down .sq { background: #ff5d6c; animation: amap-pulse 1.4s infinite; }
+.amap-pin.down { border-color: #ff5d6c; }
+.amap-pin .ico { min-width: 22px; height: 22px; display: grid; place-items: center; flex: none; font-size: 15px; line-height: 1; filter: drop-shadow(0 1px 1px rgba(0,0,0,.55)); }
+.amap-pin.landmark { z-index: 1; border-color: #c9cddc; } .amap-pin.landmark .lbl b { color: #c9cddc; }
+.amap-pin.node { z-index: 2; } .amap-pin.sel { z-index: 3; outline: 3px solid #f0a37a; }
+.amap-pin .lbl b { font-weight: 700; color: #f0a37a; }
+.amap-pin .lbl .sub { color: #c9cddc; font-weight: 500; }
+.amap-pin .lbl em { color: #ff8d98; font-style: normal; }
+.amap-pin.unplaced { opacity: .9; border-style: dashed; transform: translate(0, -50%); }
+.amap-pin.dragging { opacity: .7; }
+.amap-me { position: absolute; width: 20px; height: 20px; border-radius: 50%; background: #2f7cf6; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(47, 124, 246, .4), 0 2px 6px rgba(0, 0, 0, .4); transform: translate(-50%, -50%); }
+.amap-acc { position: absolute; border-radius: 50%; transform: translate(-50%, -50%); background: rgba(47, 124, 246, .16); border: 1px solid rgba(47, 124, 246, .7); }
+.amap-zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 4; }
+.amap-zoom button { width: 42px; height: 42px; border-radius: 10px; border: 1px solid rgba(0, 0, 0, .25); background: rgba(255, 255, 255, .95); color: #222; font-size: 22px; font-weight: 600; cursor: pointer; }
+.amap-attr { position: absolute; right: 0; bottom: 0; background: rgba(255, 255, 255, .8); color: #333; font: 10.5px system-ui, sans-serif; padding: 2px 6px; border-top-left-radius: 6px; z-index: 4; pointer-events: none; }
+@keyframes amap-pulse { 50% { box-shadow: 0 0 0 7px rgba(255, 93, 108, .25); } }
+@media (prefers-reduced-motion: reduce) { .amap-pin.down .dot, .amap-pin.down .sq { animation: none; } }
